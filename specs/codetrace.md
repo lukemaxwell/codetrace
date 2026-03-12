@@ -1,135 +1,104 @@
-# CodeTrace — Interactive Call Graph Explorer for the Terminal
+# SPEC: CodeTrace — Interactive Call Graph Explorer for the Terminal
 
-## Problem
+## Goal
+- Provide a terminal-based interactive call graph explorer that lets developers navigate function calls, callers, and source code across multi-language codebases — filling the gap left by Sourcetrail's 2021 discontinuation.
 
-Developers reading unfamiliar codebases — kernel code, legacy systems, open source projects they want to contribute to — have no good way to see the full picture. IDEs give you "go to definition" one hop at a time. Static call graph tools output a Graphviz image you can't interact with. Sourcetrail solved this beautifully but was discontinued in 2021 and nothing has filled the gap.
+## Non-goals
+- Not an IDE or editor — does not modify code
+- Not a linter or static analysis tool — does not find bugs
+- Not a documentation generator — does not produce docs
+- Not AI-powered — pure engineering, fast and deterministic
+- No pointer analysis or dynamic dispatch resolution in MVP
 
-The result: developers spend hours jumping between files, holding a mental model in their head, losing context, and re-reading the same functions.
+## Users / scenario
+- Developer onboarding to an unfamiliar codebase runs `codetrace explore main.go:main` and sees the full call tree, navigating into any function to understand flow
+- OSS contributor reads a project's code before submitting a patch, using bidirectional navigation to understand who calls what
+- Security researcher audits code paths from entry points to sensitive operations
+- Systems programmer SSH'd into a server explores kernel/library code without an IDE
 
-## Solution
+## Requirements (must)
+- [ ] `codetrace explore <file>:<function>` renders an interactive call tree from a given entry point
+- [ ] Bidirectional navigation: show both callers and callees for any selected function
+- [ ] Source preview pane with syntax highlighting for the selected function
+- [ ] Multi-language support via tree-sitter: Go and Python at launch
+- [ ] Keyboard-driven TUI with vim-style navigation (hjkl, enter, backspace, /)
+- [ ] Index a 50K LOC codebase in under 5 seconds
+- [ ] Single binary distribution (Go), zero runtime dependencies
+- [ ] Respects .gitignore when discovering files
 
-CodeTrace is a terminal-based interactive call graph explorer. Point it at a function and it renders the full call tree — what it calls, what calls it, what types it uses — in a navigable TUI. Click into any node to expand it, see its source, and follow the graph deeper.
+## Nice-to-haves
+- [ ] Type/struct definitions inline on hover
+- [ ] Bookmarks for interesting functions
+- [ ] Export to Graphviz DOT, SVG, or Mermaid
+- [ ] Additional languages: TypeScript, Rust, C/C++, Java
+- [ ] Git-aware: highlight recently changed functions
 
-Think "lazygit but for understanding code."
+## Acceptance criteria (definition of done)
+- [ ] Running `codetrace explore main.go:main` on a Go project shows an interactive call tree in the terminal
+- [ ] Pressing enter on a function expands its callees; pressing tab toggles to callers view
+- [ ] Right pane shows syntax-highlighted source for the selected function
+- [ ] Running on a Python project with `codetrace explore app.py:main` works equivalently
+- [ ] Indexing the Go standard library's `net/http` package completes in under 5 seconds
+- [ ] `go install github.com/lukemaxwell/codetrace@latest` produces a working binary
+- [ ] All P0 features have unit tests with 80%+ coverage
 
-## Target Users
+## Risks / constraints
+- Tree-sitter Go bindings (go-tree-sitter) require CGO — may complicate cross-compilation
+- Static call resolution without type info will produce false positives for common function names (e.g., `Close()`, `String()`)
+- BubbleTea rendering may behave differently across terminal emulators
+- Large monorepos (>500K LOC) may need incremental indexing (out of scope for MVP)
 
-- Developers onboarding to unfamiliar codebases
-- Open source contributors reading code before submitting patches
-- Kernel/systems programmers navigating complex C/Go/Rust code
-- Security researchers auditing code paths
-- Anyone SSH'd into a server who wants to understand code without an IDE
+## Issue breakdown (to create in GitHub)
 
-## Core Features
+- **Issue 1: Project scaffolding and CLI skeleton**
+  - Description: Initialize Go module, set up CLI with cobra/kong, add `explore` subcommand stub, configure CI (lint + test), add README
+  - Acceptance: `go build` produces a binary; `codetrace explore --help` prints usage; CI runs on push
+  - Test plan: `go build ./...` succeeds; `go test ./...` passes; CI green
 
-### P0 — MVP (v0.1)
+- **Issue 2: File discovery and .gitignore support**
+  - Description: Implement file walker that recursively discovers source files by extension, respects .gitignore rules, and returns a list of file paths grouped by language
+  - Acceptance: Given a directory with Go/Python files and a .gitignore, returns only non-ignored source files with correct language tags
+  - Test plan: Unit tests with temp directories containing mixed files and .gitignore patterns
 
-1. **Call graph from entry point**: `codetrace explore main.go:main` renders an interactive call tree starting from a function
-2. **Bidirectional navigation**: See both callers (who calls this?) and callees (what does this call?)
-3. **Source preview pane**: Selecting a node shows the function's source code with syntax highlighting
-4. **Multi-language support via tree-sitter**: Go and Python at launch, extensible to any language with a tree-sitter grammar
-5. **Keyboard-driven TUI**: vim-style navigation (hjkl, enter to expand, backspace to go back, / to search)
-6. **Fast indexing**: Index a medium codebase (50K LOC) in under 5 seconds
+- **Issue 3: Tree-sitter parser integration (Go)**
+  - Description: Integrate go-tree-sitter with Go grammar. Parse a Go source file and extract function definitions (name, file, line range) and function call sites (caller, callee name, line)
+  - Acceptance: Given a Go file with 5 functions calling each other, correctly extracts all definitions and call edges
+  - Test plan: Unit tests with Go source fixtures; verify extracted functions and calls match expected output
 
-### P1 — Fast Follow (v0.2)
+- **Issue 4: Tree-sitter parser integration (Python)**
+  - Description: Add Python tree-sitter grammar. Extract function/method definitions and call sites from Python source files. Handle class methods, nested functions, and module-level calls
+  - Acceptance: Given a Python file with classes, methods, and top-level functions, correctly extracts all definitions and call edges
+  - Test plan: Unit tests with Python source fixtures covering classes, decorators, nested functions
 
-7. **Type/struct definitions inline**: Hover over a type to see its definition without leaving the graph
-8. **Search across the graph**: `/` to search for function names, filter the visible tree
-9. **Bookmarks**: Mark interesting functions to return to later
-10. **Export**: Export the current view as Graphviz DOT, SVG, or Mermaid
-11. **Additional languages**: TypeScript, Rust, C/C++, Java
+- **Issue 5: Graph builder and bidirectional lookup**
+  - Description: Build an in-memory directed graph from extracted function definitions and call edges. Support forward (callees) and reverse (callers) traversal from any node. Implement cross-file call resolution by matching function names within packages/modules
+  - Acceptance: Given parsed data from multiple files, graph correctly links caller→callee across files; reverse lookup returns all callers of a function
+  - Test plan: Unit tests with multi-file fixtures; verify BFS/DFS traversal produces correct call chains
 
-### P2 — Growth (v0.3+)
+- **Issue 6: TUI layout with BubbleTea — graph tree and source preview**
+  - Description: Implement the two-pane TUI layout using BubbleTea. Left pane: collapsible tree view of the call graph from the entry point. Right pane: syntax-highlighted source of the selected function. Bottom bar: function name, file path, depth, callee count
+  - Acceptance: Running `codetrace explore <file>:<func>` shows the split-pane TUI; selecting a node updates the source pane; tree expands/collapses on enter
+  - Test plan: Manual testing on macOS Terminal, iTerm2, and Linux xterm; verify layout renders correctly at 80x24 and 120x40
 
-12. **Git-aware**: Show which functions changed recently, highlight hot paths
-13. **Dependency graph mode**: Show module/package-level dependencies, not just function calls
-14. **LSP integration**: Use language servers for more accurate resolution when available
-15. **Treemap view**: Alternative visualization showing code volume/complexity
-16. **Plugin system**: Custom analyzers (e.g., security audit: "show all paths from user input to SQL query")
+- **Issue 7: Keyboard navigation and interaction**
+  - Description: Implement vim-style keyboard controls: j/k or arrow keys to move through the tree, enter to expand/collapse, backspace to go up one level, tab to toggle callers/callees view, q to quit, / to start search (filter tree nodes by name)
+  - Acceptance: All key bindings work as specified; search filters the visible tree in real-time; esc clears search
+  - Test plan: Manual testing of all key bindings; unit tests for tree filtering logic
 
-## Technical Approach
+- **Issue 8: Performance optimization and benchmarking**
+  - Description: Benchmark indexing on real codebases (Go stdlib net/http, a 50K LOC Python project). Optimize file discovery (parallel walks), parsing (concurrent per-file), and graph construction. Add `--verbose` flag showing timing breakdown
+  - Acceptance: Indexing Go stdlib net/http completes in <5s on M1 Mac; 50K LOC Python project indexes in <5s
+  - Test plan: Benchmark tests with `go test -bench`; CI records timing and fails if regression >20%
 
-### Language: Go
+- **Issue 9: Distribution — GoReleaser, go install, README**
+  - Description: Configure GoReleaser for cross-platform binary builds (linux/darwin/windows, amd64/arm64). Ensure `go install` works. Write README with demo GIF, installation instructions, and usage examples
+  - Acceptance: `goreleaser release --snapshot` produces binaries for all platforms; README includes working GIF
+  - Test plan: Download and run binaries on Linux and macOS; verify `go install` path works
 
-- Single binary distribution (no runtime dependencies)
-- Excellent tree-sitter bindings (go-tree-sitter)
-- BubbleTea framework for TUI (proven by lazygit, lazydocker, etc.)
-- Fast filesystem traversal and parsing
-
-### Architecture
-
-```
-CLI Entry Point
-  ├── Indexer
-  │     ├── File Discovery (respects .gitignore)
-  │     ├── Tree-sitter Parser (per-language grammars)
-  │     ├── Function/Call Extractor
-  │     └── Graph Builder (in-memory adjacency list)
-  ├── Graph Engine
-  │     ├── Traversal (BFS/DFS from entry point)
-  │     ├── Bidirectional lookup (callers ↔ callees)
-  │     └── Search / filter
-  └── TUI (BubbleTea)
-        ├── Graph Tree View (left pane)
-        ├── Source Preview (right pane)
-        ├── Status Bar (current function, file, depth)
-        └── Command Palette (search, export, bookmarks)
-```
-
-### Parsing Strategy
-
-- Use tree-sitter for AST parsing — fast, incremental, multi-language
-- Extract: function definitions, function calls, type references
-- Build an in-memory directed graph: nodes = functions, edges = calls
-- Resolution: within-file first, then cross-file by matching function names + packages/modules
-- For MVP, static analysis only (no pointer analysis or dynamic dispatch resolution)
-
-### Layout
-
-```
-┌─────────────────────────────┬──────────────────────────────────┐
-│  Call Graph                 │  Source Preview                   │
-│                             │                                   │
-│  ▸ main()                   │  func processOrder(o Order) err { │
-│    ├── validateInput()      │      if err := validate(o); err { │
-│    ├── ▾ processOrder()     │          return wrap(err)          │
-│    │   ├── validate()       │      }                             │
-│    │   ├── saveToDB()       │      return saveToDB(o)            │
-│    │   └── notifyUser()     │  }                                 │
-│    └── renderResponse()     │                                   │
-│                             │                                   │
-├─────────────────────────────┴──────────────────────────────────┤
-│  processOrder  ·  order.go:42  ·  depth: 2  ·  3 callees      │
-└────────────────────────────────────────────────────────────────┘
-```
-
-## Distribution
-
-- `go install github.com/lukemaxwell/codetrace@latest`
-- Homebrew tap: `brew install lukemaxwell/tap/codetrace`
-- Pre-built binaries for Linux, macOS, Windows via GoReleaser
-- Single binary, zero runtime dependencies
-
-## Success Metrics
-
-- 1,000 GitHub stars in first month (based on comparable TUI tools)
-- Featured on Hacker News front page
-- Mentioned in "Sourcetrail alternatives" discussions
-
-## Competitive Landscape
-
-| Tool | Status | Gap CodeTrace fills |
-|---|---|---|
-| Sourcetrail | Dead (2021) | We're the successor — but TUI, not GUI |
-| go-callvis | Active, Go-only | We're multi-language + interactive in terminal |
-| pyan/callGraph | Static images | We're interactive, navigable |
-| CodeSee | Commercial SaaS | We're open source, offline, terminal-first |
-| Understand | $995/year | We're free |
-| IDE "go to definition" | One hop at a time | We show the full picture |
-
-## Non-Goals
-
-- Not an IDE or editor — we don't modify code
-- Not a linter or static analysis tool — we don't find bugs
-- Not a documentation generator — we don't produce docs
-- Not AI-powered — this is pure engineering, fast and deterministic
+## PR discipline
+- Branch → PR only
+- PR body includes: `Closes #…` / `Fixes #…`
+- Commands to run (paste output in PR):
+  - `golangci-lint run ./...`
+  - `gofmt -l .`
+  - `go test -race -cover ./...`
